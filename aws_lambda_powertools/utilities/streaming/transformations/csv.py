@@ -6,6 +6,15 @@ from typing import IO
 from aws_lambda_powertools.utilities.streaming.transformations.base import BaseTransform
 
 
+class _BorrowedTextIO(io.TextIOWrapper):
+    """Text view of a stream that belongs to someone else, such as an S3Object."""
+
+    def close(self) -> None:
+        # Python calls this when the csv.DictReader is garbage collected. The default would close the underlying
+        # stream as well, and the S3Object could not be read again.
+        pass
+
+
 class CsvTransform(BaseTransform):
     """
     CSV data transform.
@@ -56,5 +65,5 @@ class CsvTransform(BaseTransform):
         newline = options.pop("newline", "")
 
         # csv module needs an Iterator[str], so we wrap the underlying stream into a TextIO
-        iterator = io.TextIOWrapper(input_stream, encoding=encoding, newline=newline)
+        iterator = _BorrowedTextIO(input_stream, encoding=encoding, newline=newline)
         return csv.DictReader(iterator, **options)

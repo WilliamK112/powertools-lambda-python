@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import gzip
 import io
+import sys
 from csv import DictReader
 from gzip import GzipFile
 
@@ -191,3 +192,33 @@ def test_csv_transform_keeps_line_breaks_inside_quoted_fields(s3_client, s3_clie
 
     # THEN the quoted fields keep their original line breaks, as csv.DictReader does on a file opened with newline=""
     assert rows == [{"id": "1", "note": "line one\r\nline two"}, {"id": "2", "note": "carriage\rreturn"}]
+
+
+def test_csv_transform_leaves_the_object_open(s3_client, s3_client_stub):
+    # GIVEN an object whose header was read with a CsvTransform, and nothing keeps that reader
+    payload = b"name,city\nfoo,bar\n"
+    _stub_get_object(s3_client_stub, payload)
+    _stub_get_object(s3_client_stub, payload)
+    obj = S3Object(bucket="bucket", key="key", boto3_client=s3_client)
+    assert obj.transform(CsvTransform()).fieldnames == ["name", "city"]
+
+    # WHEN the object is read again from the start
+    assert obj.closed is False
+    obj.seek(0)
+
+    # THEN it returns the data, as it does after a GzipTransform or a ZipTransform
+    assert list(obj.transform(CsvTransform())) == [{"name": "foo", "city": "bar"}]
+
+
+def test_csv_transform_reader_is_collected_without_errors(s3_client, s3_client_stub, monkeypatch):
+    # GIVEN an object, and a hook that receives the errors Python can't raise
+    errors = []
+    monkeypatch.setattr(sys, "unraisablehook", errors.append)
+    _stub_get_object(s3_client_stub, b"name,city\nfoo,bar\n")
+    obj = S3Object(bucket="bucket", key="key", boto3_client=s3_client)
+
+    # WHEN it is read as CSV and the reader is garbage collected
+    assert list(obj.transform(CsvTransform())) == [{"name": "foo", "city": "bar"}]
+
+    # THEN there are none (since Python 3.13, an error while closing a stream is written to the logs)
+    assert errors == []
